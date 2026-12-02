@@ -27,7 +27,7 @@ services:
     environment:
       HOME: /tmp
       PUBLISH_EVERY_MIN: "60"
-      PUBLISH_MIN_SAMPLES: "3000"
+      PUBLISH_MIN_SAMPLES: "1000"
     volumes:
       - ./:/app
     depends_on: [crawler]

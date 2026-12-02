@@ -30,7 +30,7 @@ EOF
         echo "[$(stamp)] no change to publish ($n samples)"
       else
         git commit -q -m "data: $(printf "%'d" "$n") samples" \
-          && git pull -q --rebase origin main \
+          && git pull -q --rebase --autostash origin main \
           && git push -q origin HEAD:main \
           && echo "[$(stamp)] published dataset with $n samples" \
           || echo "[$(stamp)] push FAILED (will retry next round)"
