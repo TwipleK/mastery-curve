@@ -30,6 +30,51 @@ STATS_RE = re.compile(r"^\[(?P<ts>[^\]]+)\] samples (?P<samples>[\d,]+) \(\+[\d,
 _key_check: dict = {"at": 0.0, "key_mtime": None, "status": None}
 
 
+NTFY_TOPIC_FILE = ROOT / "data" / "secrets" / "ntfy_topic"
+PANEL_URL = os.environ.get("KEYPANEL_PUBLIC_URL", "http://cleme:8765")
+_notified: dict = {}                     # event -> .env mtime it was sent for
+
+
+async def notify(event: str, title: str, message: str, tags: str, priority: str = "default") -> None:
+    """Push notification via ntfy.sh (topic kept in data/secrets/ntfy_topic). Never includes the key."""
+    if not NTFY_TOPIC_FILE.exists():
+        return
+    topic = NTFY_TOPIC_FILE.read_text().strip()
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
+            await s.post(f"https://ntfy.sh/{topic}", data=message.encode(),
+                         headers={"Title": title, "Tags": tags, "Priority": priority, "Click": PANEL_URL})
+        print(f"notified: {event}", flush=True)
+    except Exception as e:
+        print(f"notify failed ({event}): {type(e).__name__}", flush=True)
+
+
+async def watchdog() -> None:
+    """Every minute: push once when the key stops working, and once ~2 h before a dev key expires."""
+    while True:
+        try:
+            ks = await key_state()
+            mtime = ks.get("set_at")
+            if not ks.get("present"):
+                if _notified.get("missing") != "none":
+                    _notified["missing"] = "none"
+                    await notify("missing", "Riot key missing", "No API key set - crawler paused. Tap to set one.",
+                                 "warning", "high")
+            elif ks["status"] in (401, 403):
+                if _notified.get("expired") != mtime:
+                    _notified["expired"] = mtime
+                    await notify("expired", "Riot key expired", "Crawler paused until you save a new key. Tap to open the panel.",
+                                 "warning", "high")
+            elif ks["status"] == 200:
+                if time.time() - mtime > 22 * 3600 and _notified.get("reminder") != mtime:
+                    _notified["reminder"] = mtime
+                    await notify("reminder", "Riot key expires soon", "Your dev key is ~22 h old and expires in about 2 h.",
+                                 "hourglass")
+        except Exception as e:
+            print(f"watchdog error: {type(e).__name__}", flush=True)
+        await asyncio.sleep(60)
+
+
 def iface_ipv4(name: str) -> str:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -186,7 +231,11 @@ async def set_key(request: web.Request) -> web.Response:
     os.chmod(tmp, 0o600)
     os.replace(tmp, ENV)
     STOP_NOW.touch()                     # crawler saves state and exits; its wrapper restarts it with the new key
-    st = (await key_state(force=True)).get("status")
+    ks = await key_state(force=True)
+    st = ks.get("status")
+    if st == 200:
+        _notified["expired"] = ks.get("set_at")       # a fresh valid key: no "expired" push for it
+        await notify("accepted", "New Riot key accepted", "Crawler is running again.", "white_check_mark", "low")
     raise web.HTTPSeeOther("./?m=" + ("saved_ok" if st == 200 else "saved_pending" if st == 401 else "saved_bad"))
 
 
@@ -205,7 +254,7 @@ async def main() -> None:
         except OSError as e:
             print(f"waiting for {IFACE}: {e}", flush=True)
             await asyncio.sleep(10)
-    await asyncio.Event().wait()
+    await watchdog()
 
 
 if __name__ == "__main__":
