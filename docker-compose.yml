@@ -30,6 +30,8 @@ services:
       PUBLISH_MIN_SAMPLES: "1000"
     volumes:
       - ./:/app
+      - /etc/passwd:/etc/passwd:ro   # ssh (git push) needs a passwd entry for uid 1000
+      - /etc/group:/etc/group:ro
     depends_on: [crawler]
     profiles: ["publish"]      # enabled once the GitHub repo + deploy key exist: docker compose --profile publish up -d
     logging:
