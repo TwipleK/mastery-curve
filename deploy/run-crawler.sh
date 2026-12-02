@@ -21,6 +21,7 @@ envtime() { stat -c %Y .env 2>/dev/null || echo 0; }
 
 while true; do
   started_with=$(envtime)
+  rm -f data/STOP_NOW            # a stop request left over from while no crawler was running
   python crawler/crawl.py run --platforms all --no-featured &
   child=$!
   wait "$child"; code=$?

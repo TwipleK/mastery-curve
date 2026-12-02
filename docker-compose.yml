@@ -1,7 +1,24 @@
 # Mastery Curve on the home server:  cd ~/mastery-curve && docker compose up -d --build
-# Logs: docker compose logs -f crawler   |   progress: tail -f data/crawl.log   |   new key: deploy/set-key.sh RGAPI-...
+# Logs: docker compose logs -f crawler   |   progress: tail -f data/crawl.log
+# New key: open http://<server-name>:8765 from any Tailscale device (key panel), or deploy/set-key.sh RGAPI-...
 name: mastery-curve
 services:
+  keypanel:
+    image: mastery-curve:latest
+    container_name: mastery-keypanel
+    restart: unless-stopped
+    command: ["python", "deploy/keypanel.py"]
+    user: "1000:1000"
+    network_mode: host         # binds only to the tailscale0 address (detected at start), never LAN/internet
+    environment:
+      HOME: /tmp
+      KEYPANEL_PORT: "8765"
+    volumes:
+      - ./:/app
+    logging:
+      driver: json-file
+      options: { max-size: "2m", max-file: "2" }
+
   crawler:
     build: ./deploy
     image: mastery-curve:latest
