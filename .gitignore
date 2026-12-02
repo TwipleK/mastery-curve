@@ -1,0 +1,12 @@
+# secrets
+.env
+.env.tmp
+# crawl data (raw samples contain player ids - never publish), logs, stop files
+/data/
+# local tooling / builds
+.venv/
+__pycache__/
+*.pyc
+web/node_modules/
+web/dist/
+.claude/settings.local.json

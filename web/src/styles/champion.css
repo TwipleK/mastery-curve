@@ -1,0 +1,255 @@
+/* ---- champion page ---------------------------------------------------------------------------- */
+
+.champ-page {
+  padding-top: 36px;
+}
+
+.champ-head {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
+  gap: 20px;
+  align-items: center;
+}
+
+.champ-head > .champ-icon {
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.champ-id h1 {
+  font-size: clamp(30px, 5vw, 42px);
+}
+
+.champ-title {
+  color: var(--muted);
+  font-size: 14.5px;
+  margin-top: 2px;
+}
+
+.champ-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.pill-tag {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.champ-median {
+  font-size: 12px;
+  margin-left: 6px;
+}
+
+.champ-nav {
+  display: flex;
+  gap: 6px;
+  align-self: start;
+}
+
+@media (max-width: 760px) {
+  .champ-head {
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: 14px;
+  }
+  .champ-head > .champ-icon {
+    width: 56px !important;
+    height: 56px !important;
+  }
+  .champ-nav {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+  .champ-median {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+}
+
+/* stat cards */
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 28px;
+}
+
+.stat-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 14px 12px;
+  min-width: 0;
+}
+
+.stat-value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 6px;
+  font-family: var(--font-body);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--text-strong);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.stat-pm {
+  font-variant-numeric: normal;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--faint);
+}
+
+.stat-sub {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.stat-card.is-tiny .stat-value > span:first-child {
+  color: var(--faint);
+}
+
+@media (max-width: 1080px) {
+  .stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stat-value {
+    font-size: 22px;
+  }
+}
+
+/* chart panel */
+
+.chart-panel {
+  margin-top: 12px;
+  padding: 20px 20px 14px;
+}
+
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px 24px;
+  margin-bottom: 18px;
+}
+
+.chart-head p {
+  margin-top: 4px;
+  max-width: 62ch;
+  font-size: 13px;
+}
+
+.compare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.compare-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.compare-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.compare-chip a {
+  color: var(--text-strong);
+}
+
+.compare-chip a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.compare-chip .champ-icon {
+  border-radius: 50%;
+}
+
+.compare-key {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.compare-chip button {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.compare-chip button:hover {
+  background: var(--btn-hover);
+  color: var(--text-strong);
+}
+
+.compare-search {
+  width: 180px;
+}
+
+.nodata {
+  padding: 56px 20px;
+  display: grid;
+  gap: 4px;
+}
+
+@media (max-width: 640px) {
+  .chart-panel {
+    padding: 16px 12px 10px;
+  }
+  .compare-search {
+    width: 100%;
+  }
+}
+
+/* bin table */
+
+.table-wrap.is-static {
+  max-height: none;
+}
+
+.btable {
+  min-width: 640px;
+}
+
+.btable tbody th {
+  color: var(--text-strong);
+  font-weight: 500;
+}

@@ -1,0 +1,37 @@
+# Mastery Curve on the home server:  cd ~/mastery-curve && docker compose up -d --build
+# Logs: docker compose logs -f crawler   |   progress: tail -f data/crawl.log   |   new key: deploy/set-key.sh RGAPI-...
+name: mastery-curve
+services:
+  crawler:
+    build: ./deploy
+    image: mastery-curve:latest
+    container_name: mastery-crawler
+    restart: unless-stopped
+    command: ["bash", "deploy/run-crawler.sh"]
+    user: "1000:1000"          # files in data/ stay owned by the host user
+    environment:
+      HOME: /tmp
+    volumes:
+      - ./:/app
+    stop_grace_period: 45s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  publisher:
+    image: mastery-curve:latest
+    container_name: mastery-publisher
+    restart: unless-stopped
+    command: ["bash", "deploy/publish-loop.sh"]
+    user: "1000:1000"
+    environment:
+      HOME: /tmp
+      PUBLISH_EVERY_MIN: "60"
+      PUBLISH_MIN_SAMPLES: "3000"
+    volumes:
+      - ./:/app
+    depends_on: [crawler]
+    profiles: ["publish"]      # enabled once the GitHub repo + deploy key exist: docker compose --profile publish up -d
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }

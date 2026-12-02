@@ -1,0 +1,207 @@
+/* ---- about page ------------------------------------------------------------------------------- */
+
+.about {
+  padding-top: 48px;
+}
+
+.about-head h1 {
+  max-width: 18ch;
+}
+
+.about-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 48px;
+  margin-top: 40px;
+  align-items: start;
+}
+
+.prose {
+  max-width: 68ch;
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.prose h2 {
+  margin: 40px 0 12px;
+}
+
+.prose h2:first-child {
+  margin-top: 0;
+}
+
+.prose p {
+  color: var(--text);
+}
+
+.prose b {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.steps {
+  list-style: none;
+  counter-reset: step;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.steps li {
+  counter-increment: step;
+  position: relative;
+  padding-left: 40px;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 1px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.defs {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 10px 20px;
+}
+
+.defs dt {
+  color: var(--text-strong);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.defs dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.caveats {
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+}
+
+.caveats li::marker {
+  color: var(--faint);
+}
+
+.about-side {
+  display: grid;
+  gap: 12px;
+  position: sticky;
+  top: 88px;
+}
+
+.about-facts,
+.about-table {
+  padding: 16px;
+}
+
+.about-facts h3,
+.about-table h3 {
+  margin-bottom: 10px;
+}
+
+.about-facts dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  font-size: 13px;
+}
+
+.about-facts dt {
+  color: var(--muted);
+}
+
+.about-facts dd {
+  margin: 0;
+  text-align: right;
+  color: var(--text-strong);
+}
+
+.about-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.about-table th,
+.about-table td {
+  padding: 5px 0;
+  text-align: right;
+  font-weight: 400;
+}
+
+.about-table thead th {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.about-table th:first-child {
+  text-align: left;
+}
+
+.about-table tbody th {
+  color: var(--text-strong);
+}
+
+.share-bar {
+  display: inline-block;
+  vertical-align: middle;
+  width: 44px;
+  height: 4px;
+  margin-right: 8px;
+  border-radius: 2px;
+  background: #242427;
+  overflow: hidden;
+}
+
+.share-bar span {
+  display: block;
+  height: 100%;
+  background: #4b7fbb;
+  border-radius: 2px;
+}
+
+.link {
+  color: var(--text-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #55555c;
+}
+
+@media (max-width: 960px) {
+  .about-grid {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+  .about-side {
+    position: static;
+  }
+}
+
+@media (max-width: 560px) {
+  .defs {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .defs dd {
+    margin-bottom: 10px;
+  }
+}
