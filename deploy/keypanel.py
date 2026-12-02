@@ -43,7 +43,7 @@ async def notify(event: str, title: str, message: str, tags: str, priority: str 
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
             await s.post(f"https://ntfy.sh/{topic}", data=message.encode(),
-                         headers={"Title": title, "Tags": tags, "Priority": priority, "Click": PANEL_URL})
+                         headers={"Title": title, "Priority": priority, "Click": PANEL_URL, **({"Tags": tags} if tags else {})})
         print(f"notified: {event}", flush=True)
     except Exception as e:
         print(f"notify failed ({event}): {type(e).__name__}", flush=True)
@@ -59,17 +59,17 @@ async def watchdog() -> None:
                 if _notified.get("missing") != "none":
                     _notified["missing"] = "none"
                     await notify("missing", "Riot key missing", "No API key set - crawler paused. Tap to set one.",
-                                 "warning", "high")
+                                 "", "high")
             elif ks["status"] in (401, 403):
                 if _notified.get("expired") != mtime:
                     _notified["expired"] = mtime
                     await notify("expired", "Riot key expired", "Crawler paused until you save a new key. Tap to open the panel.",
-                                 "warning", "high")
+                                 "", "high")
             elif ks["status"] == 200:
                 if time.time() - mtime > 22 * 3600 and _notified.get("reminder") != mtime:
                     _notified["reminder"] = mtime
                     await notify("reminder", "Riot key expires soon", "Your dev key is ~22 h old and expires in about 2 h.",
-                                 "hourglass")
+                                 "")
         except Exception as e:
             print(f"watchdog error: {type(e).__name__}", flush=True)
         await asyncio.sleep(60)
@@ -235,7 +235,7 @@ async def set_key(request: web.Request) -> web.Response:
     st = ks.get("status")
     if st == 200:
         _notified["expired"] = ks.get("set_at")       # a fresh valid key: no "expired" push for it
-        await notify("accepted", "New Riot key accepted", "Crawler is running again.", "white_check_mark", "low")
+        await notify("accepted", "New Riot key accepted", "Crawler is running again.", "", "low")
     raise web.HTTPSeeOther("./?m=" + ("saved_ok" if st == 200 else "saved_pending" if st == 401 else "saved_bad"))
 
 
