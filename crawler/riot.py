@@ -32,10 +32,15 @@ PLATFORM_REGION: dict[str, str] = {
     "OC1": "sea", "SG2": "sea", "TW2": "sea", "VN2": "sea",
 }
 PLATFORMS = list(PLATFORM_REGION)
+# Spectator-v5 on these platforms never shows ranked games (only customs / other modes), so live sampling yields
+# nothing there: 7,300 in-game hits on TW2+VN2 produced 0 Ranked Solo games. "--platforms all" skips them.
+SPECTATOR_HIDDEN = {"TW2", "VN2"}
+DEFAULT_PLATFORMS = [p for p in PLATFORMS if p not in SPECTATOR_HIDDEN]
 REGIONS = sorted(set(PLATFORM_REGION.values()))
 
 DEV_APP_LIMITS: list[tuple[int, float]] = [(20, 1.0), (100, 120.0)]
-SAFETY = 0.92
+SAFETY = 0.92          # short windows (e.g. 20/1s) - bursts, never the throughput limit
+SAFETY_LONG = 0.97     # long windows (100/120s) - the real limit; accounting is already conservative (see Window)
 MAX_RETRIES = 4
 MAX_429_RETRIES = 8
 
@@ -101,7 +106,7 @@ class Window:
 
     @property
     def cap(self) -> int:
-        return max(1, int(self.limit * SAFETY))
+        return max(1, int(self.limit * (SAFETY_LONG if self.span >= 60 else SAFETY)))
 
     def prune(self, now: float) -> None:
         ev, cutoff = self.events, now - self.span

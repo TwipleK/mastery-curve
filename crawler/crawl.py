@@ -35,8 +35,8 @@ from typing import Any, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from db import Database  # noqa: E402
-from riot import (KEY_INVALID_MSG, PLATFORM_REGION, PLATFORMS, Clock, Job, KeyInvalid,  # noqa: E402
-                  RiotClient, load_key)
+from riot import (DEFAULT_PLATFORMS, KEY_INVALID_MSG, PLATFORM_REGION, PLATFORMS, SPECTATOR_HIDDEN,  # noqa: E402
+                  Clock, Job, KeyInvalid, RiotClient, load_key)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = ROOT / "data" / "crawl.sqlite"
@@ -46,14 +46,22 @@ STOP_NOW_FILE = ROOT / "data" / "STOP_NOW"
 
 MIN = 60.0
 QUEUE_SOLO = 420
-FIRST_CHECK = 26 * MIN          # first match-v5 attempt after game start
+FIRST_CHECK = 33 * MIN          # first match-v5 attempt after game start (median game 31 min; 26 min wasted ~1.5
+                                # extra calls per game on 404s; candidates are best probed 20-25 min after the end,
+                                # so learning the result a few minutes later costs no yield)
 RESULT_RETRY = 5 * MIN          # base retry interval (stretches with regional backlog)
 GIVE_UP = 110 * MIN             # after game start -> 'failed'
 BUSY_FOR = 60 * MIN             # participants of a live game are not probed for this long (cleared on result)
 MASTERY_MAX_LAG = 50 * MIN      # game started longer ago than this -> mastery would be post-game, don't spend a call
-DELAY_EDGES_MIN = [3, 6, 9, 12, 16, 20, 25, 32, 45]   # probe-delay buckets (minutes after previous game end)
-SNOW_PRIOR = [0.22, 0.32, 0.32, 0.28, 0.22, 0.18, 0.14, 0.10]
-SNOW_MAX_PROBES = 4
+DELAY_EDGES_MIN = [3, 6, 9, 12, 16, 20, 25, 32, 45, 60, 90]   # probe-delay buckets (minutes after previous game end)
+SNOW_PRIOR = [0.22, 0.32, 0.32, 0.28, 0.22, 0.18, 0.14, 0.10, 0.06, 0.04]   # 45-90 min: still >100x a cold seed
+GOOD_BUCKETS = 7                # buckets below 32 min count as "ready" candidates for the discovery throttle
+# Players who already chained games keep chaining: share found in their next game (db, 500k rows) by streak
+# 0/1/2/3+ = 27/32/38/47%. Streak is part of the candidate class so the greedy picks them first.
+STREAK_CAP = 2
+STREAK_PRIOR = [1.0, 1.17, 1.5]
+STREAK_GAP = 30 * MIN           # previous game ended at most this long before the next one started -> chained
+SNOW_MAX_PROBES = 5
 SNOW_COOLDOWN = 5 * MIN
 SEED_PRIOR = 0.01               # real API: ~1.4% of random ladder players are in a game, ~40% of those in 420
 SEED_MAX_PROBES = 2
@@ -63,9 +71,9 @@ FEATURED_EVERY = 600.0          # featured games are free but unrated (no tier) 
 SEED_LOW_WATER = 40
 SEED_MIN_GAP = 15.0
 SEED_BALANCE_EVERY = 5 * MIN    # extra ladder page for the most under-sampled tier at most this often
-POOL_CAP = 30000
+POOL_CAP = 40000
 EXPLORE = 0.08
-SEED_SHARE = 0.03               # share of probes spent on cold ladder seeds (exploration only)
+SEED_SHARE = 0.015              # share of probes spent on cold ladder seeds (exploration only)
 SEED_TO_POOL = 0.05             # share of ladder entries that become direct-probe seeds; the rest go to discovery
 PRIOR_K = 20.0
 # Active-session discovery (regional route, below result checks): seed -> match-ids (last DISC_WINDOW_MIN of starts,
@@ -122,8 +130,9 @@ class Cand:
     ref: Optional[float]        # end time of the game that made them a candidate (None = ladder seed)
     misses: int
     tier: Optional[str]
-    source: str                 # snow | chain | seed
+    source: str                 # snow | chain | seed | disc
     key: tuple = ()
+    streak: int = 0             # consecutive chained games observed (see STREAK_*)
 
 
 @dataclass
@@ -139,6 +148,7 @@ class GameState:
     attempts: int = 0
     deadline: float = 0.0
     source: str = "probe"
+    streak: dict[str, int] = field(default_factory=dict)                 # puuid -> streak entering this game
 
 
 class HitStats:
@@ -152,7 +162,9 @@ class HitStats:
         parts = key.split(":")
         if parts[0] == "seed":
             return SEED_PRIOR * 0.6 ** int(parts[1])
-        return SNOW_PRIOR[int(parts[1])] * 0.75 ** int(parts[2])
+        b = min(int(parts[1]), len(SNOW_PRIOR) - 1)
+        s = int(parts[3][1:]) if len(parts) > 3 else 0
+        return min(0.9, SNOW_PRIOR[b] * 0.75 ** int(parts[2]) * STREAK_PRIOR[min(s, STREAK_CAP)])
 
     def expected(self, key: str) -> float:
         h, t = self.d.get(key, (0, 0))
@@ -184,18 +196,18 @@ class CandidatePool:
     def _key(c: Cand) -> tuple:
         tg = tier_group(c.tier)
         if c.ref is None:
-            return ("seed", 0, min(c.misses, 2), tg)
-        return ("snow", int(c.ref // 60), min(c.misses, 3), tg)
+            return ("seed", 0, min(c.misses, 2), tg, 0)
+        return ("snow", int(c.ref // 60), min(c.misses, 3), tg, min(c.streak, STREAK_CAP))
 
     def _put(self, c: Cand) -> None:
         c.key = self._key(c)
         self.buckets.setdefault(c.key, deque()).append(c.puuid)
 
-    def add_snow(self, puuid: str, ref: float, tier: Optional[str], source: str = "snow") -> None:
+    def add_snow(self, puuid: str, ref: float, tier: Optional[str], source: str = "snow", streak: int = 0) -> None:
         old = self.info.get(puuid)
         if old is not None and old.ref is not None and old.ref >= ref:
             return
-        c = Cand(puuid, ref, 0, tier if tier else (old.tier if old else None), source)
+        c = Cand(puuid, ref, 0, tier if tier else (old.tier if old else None), source, streak=streak)
         self.info[puuid] = c
         self._put(c)
 
@@ -206,8 +218,9 @@ class CandidatePool:
         self.info[puuid] = c
         self._put(c)
 
-    def restore(self, puuid: str, ref: Optional[float], misses: int, tier: Optional[str], source: str) -> None:
-        c = Cand(puuid, ref, misses, tier, source or ("seed" if ref is None else "snow"))
+    def restore(self, puuid: str, ref: Optional[float], misses: int, tier: Optional[str], source: str,
+                streak: int = 0) -> None:
+        c = Cand(puuid, ref, misses, tier, source or ("seed" if ref is None else "snow"), streak=streak or 0)
         self.info[puuid] = c
         self._put(c)
 
@@ -260,7 +273,7 @@ class CandidatePool:
         b = bisect.bisect_right(DELAY_EDGES_MIN, delay_min) - 1
         if b >= len(DELAY_EDGES_MIN) - 1:
             return None
-        return f"snow:{b}:{key[2]}"
+        return f"snow:{b}:{key[2]}" + (f":s{key[4]}" if key[4] else "")   # streak-0 keys keep their old names
 
     def available(self, now: float, tg: Optional[str] = None) -> int:
         self._promote(now)
@@ -268,11 +281,12 @@ class CandidatePool:
                    if dq and (tg is None or k[3] == tg) and self._class(k, now) is not None)
 
     def ready(self, now: float) -> int:
-        """Snowball (post-game) candidates that are probe-eligible now or within the next few minutes."""
+        """Good snowball (post-game, < 32 min) candidates that are probe-eligible now or within a few minutes."""
         self._promote(now)
         soon = now + DELAY_EDGES_MIN[0] * MIN
+        oldest = int((now - DELAY_EDGES_MIN[GOOD_BUCKETS] * MIN) // 60)
         return sum(len(dq) for k, dq in self.buckets.items()
-                   if dq and k[0] == "snow" and self._class(k, soon) is not None)
+                   if dq and k[0] == "snow" and k[1] >= oldest and self._class(k, soon) is not None)
 
     def pop(self, now: float) -> Optional[tuple[Cand, str]]:
         self._promote(now)
@@ -415,15 +429,16 @@ class ProbeSource:
         pool = self.c.pools[self.p]
         r = pool.pop(now)
         if r is None:
-            # nothing worth probing: spend otherwise idle budget on one cold seed (least active end of the queue)
-            seed = self.c.take_seed(self.p, now, coldest=True)
+            # nothing worth probing: spend otherwise idle budget on one ladder seed. The most active end of the
+            # queue (sorted by games this season): the least active end measured 0.03% yield over 106k probes.
+            seed = self.c.take_seed(self.p, now, coldest=False)
             if seed is None:
                 return None
             puuid, tier = seed
             cand = Cand(puuid, None, SEED_MAX_PROBES - 1, tier, "seed")   # a miss drops it
             cand.key = pool._key(cand)
             pool.info[puuid] = cand
-            r = (cand, f"seed:{min(cand.misses, 2)}")
+            r = (cand, "seed:3")                                          # own class: fallback probes
         cand, cls = r
         return Job("spectator", f"/lol/spectator/v5/active-games/by-summoner/{cand.puuid}",
                    partial(self.c.on_probe, self.p, cand, cls))
@@ -608,7 +623,8 @@ class Crawler:
                      (int(due * 1000), g.attempts, g.platform, g.game_id))
 
     # ---------------------------------------------------------------- game registration
-    def register_game(self, platform: str, data: dict, tier: Optional[str], source: str) -> bool:
+    def register_game(self, platform: str, data: dict, tier: Optional[str], source: str,
+                      probed: Optional[Cand] = None) -> bool:
         try:
             gid = int(data["gameId"])
         except (KeyError, TypeError, ValueError):
@@ -647,6 +663,10 @@ class Crawler:
                       deadline=start_ref + GIVE_UP, source=source)
         self.live[gkey] = g
         busy, pool, mq = self.busy[platform], self.pools[platform], self.mastery_q[platform]
+        for puuid, _, _ in parts:          # a pending post-game candidate that is in this game has chained
+            c = probed if probed is not None and probed.puuid == puuid else pool.info.get(puuid)
+            if c is not None and c.ref is not None and start_ref - c.ref <= STREAK_GAP:
+                g.streak[puuid] = c.streak + 1
         for puuid, champ, _ in parts:
             busy[puuid] = start_ref + BUSY_FOR
             pool.discard(puuid)
@@ -692,16 +712,17 @@ class Crawler:
         self.n["probes"] += 1
         if status == 200 and isinstance(data, dict):
             self.n["in_game"] += 1
-            pool.discard(cand.puuid)
             if data.get("gameQueueConfigId") == QUEUE_SOLO:
-                new = self.register_game(platform, data, cand.tier, "probe")
+                new = self.register_game(platform, data, cand.tier, "probe", probed=cand)
+                pool.discard(cand.puuid)
             else:
+                pool.discard(cand.puuid)
                 new = False
                 gst = int(data.get("gameStartTime") or 0)
                 start = gst / 1000.0 if gst > 0 else now - max(0, int(data.get("gameLength") or 0))
                 end_guess = start + OTHER_QUEUE_GUESS
                 self.busy[platform][cand.puuid] = end_guess
-                pool.add_snow(cand.puuid, end_guess, cand.tier, "chain")
+                pool.add_snow(cand.puuid, end_guess, cand.tier, "chain", streak=cand.streak)
             self.hits.add(cls, new)
             self._src_add(cand.source, new)
             if new:
@@ -833,7 +854,7 @@ class Crawler:
             for puuid in g.parts:
                 busy.pop(puuid, None)
                 if pool is not None and self.discovering and g.source != "featured":
-                    pool.add_snow(puuid, now - 4 * MIN, g.tier)
+                    pool.add_snow(puuid, now - 4 * MIN, g.tier, streak=g.streak.get(puuid, 0))
             return
         lag = self.result_src[g.region].lag_ema
         interval = RESULT_RETRY + min(10 * MIN, 2 * max(0.0, lag))
@@ -873,7 +894,7 @@ class Crawler:
             if puuid:
                 busy.pop(puuid, None)
                 if self.discovering and g.source != "featured":   # featured games carry no tier: no lineage
-                    pool.add_snow(puuid, end_s, g.tier)
+                    pool.add_snow(puuid, end_s, g.tier, streak=g.streak.get(puuid, 0))
         if status == "done":
             ok = [st for st, at in g.mastery.values() if st in ("ok", "none") and at < end_ms]
             usable = len(ok)
@@ -935,14 +956,14 @@ class Crawler:
             self.schedule_result(gkey, max(now + 5, start_ref + FIRST_CHECK))
             resumed += 1
         ncand = 0
-        for plat, puuid, tier, ref, misses, source in db.query(
-                "SELECT platform, puuid, tier_hint, ref_time, misses, source FROM candidates"):
+        for plat, puuid, tier, ref, misses, source, streak in db.query(
+                "SELECT platform, puuid, tier_hint, ref_time, misses, source, streak FROM candidates"):
             pool = self.pools.get(plat)
             if pool is None or self.is_busy(plat, puuid, now):
                 continue
             if ref is not None and now - ref > DELAY_EDGES_MIN[-1] * MIN:
                 continue
-            pool.restore(puuid, ref, misses or 0, tier, source)
+            pool.restore(puuid, ref, misses or 0, tier, source, streak or 0)
             ncand += 1
         if resumed or ncand:
             self.log(f"resumed: {resumed} live games (results pending), {ncand} candidates, "
@@ -954,8 +975,8 @@ class Crawler:
         db.exec("DELETE FROM candidates", ())
         for plat, pool in self.pools.items():
             for c in pool.info.values():
-                db.exec("INSERT OR REPLACE INTO candidates (platform, puuid, tier_hint, ref_time, misses, source) "
-                        "VALUES (?,?,?,?,?,?)", (plat, c.puuid, c.tier, c.ref, c.misses, c.source))
+                db.exec("INSERT OR REPLACE INTO candidates (platform, puuid, tier_hint, ref_time, misses, source, "
+                        "streak) VALUES (?,?,?,?,?,?,?)", (plat, c.puuid, c.tier, c.ref, c.misses, c.source, c.streak))
         for k, (h, t) in self.hits.d.items():
             db.exec("INSERT OR REPLACE INTO probe_stats (key, hits, trials) VALUES (?,?,?)", (k, h, t))
         self.flush_request_stats()
@@ -1012,13 +1033,23 @@ class Crawler:
             parts = []
             for b in range(len(DELAY_EDGES_MIN) - 1):
                 h = t = 0
-                for m in range(4):
-                    v = self.hits.d.get(f"snow:{b}:{m}")
-                    if v:
+                for k, v in self.hits.d.items():
+                    if k.startswith(f"snow:{b}:"):
                         h += v[0]
                         t += v[1]
                 if t:
                     parts.append(f"{DELAY_EDGES_MIN[b]}-{DELAY_EDGES_MIN[b + 1]}m {h / t:.0%}/{t}")
+            for s in range(1, STREAK_CAP + 1):
+                h = t = 0
+                for k, v in self.hits.d.items():
+                    if k.startswith("snow:") and k.endswith(f":s{s}"):
+                        h += v[0]
+                        t += v[1]
+                if t:
+                    parts.append(f"streak{s}{'+' if s == STREAK_CAP else ''} {h / t:.0%}/{t}")
+            v = self.hits.d.get("seed:3")
+            if v and v[1]:
+                parts.append(f"fallback {v[0] / v[1]:.1%}/{v[1]}")
             sh = st = 0
             for m in range(3):
                 v = self.hits.d.get(f"seed:{m}")
@@ -1236,7 +1267,9 @@ async def cmd_run(args: argparse.Namespace) -> int:
     db = Database(Path(args.db), logger=log)
     client = RiotClient(key, clock, args.base_url, max_inflight=args.max_inflight, logger=log)
     await client.open()
-    wanted = PLATFORMS if args.platforms == "all" else [p.strip().upper() for p in args.platforms.split(",")]
+    wanted = DEFAULT_PLATFORMS if args.platforms == "all" else [p.strip().upper() for p in args.platforms.split(",")]
+    if args.platforms == "all":
+        log(f"skipping {', '.join(sorted(SPECTATOR_HIDDEN))}: spectator hides ranked games there")
     unknown = [p for p in wanted if p not in PLATFORM_REGION]
     if unknown:
         log(f"unknown platforms: {unknown}")

@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS candidates (
   ref_time  REAL,              -- sim/epoch seconds of the game end that made them a candidate (NULL = ladder seed)
   misses    INTEGER NOT NULL DEFAULT 0,
   source    TEXT,
+  streak    INTEGER NOT NULL DEFAULT 0,   -- consecutive chained games observed (probe priority)
   PRIMARY KEY (platform, puuid)
 );
 CREATE TABLE IF NOT EXISTS seed_cursor (
@@ -98,6 +99,9 @@ class Database:
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.execute("PRAGMA busy_timeout=30000")
         self.conn.executescript(SCHEMA)
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(candidates)")}
+        if "streak" not in cols:                       # databases created before candidate streaks existed
+            self.conn.execute("ALTER TABLE candidates ADD COLUMN streak INTEGER NOT NULL DEFAULT 0")
         self.conn.commit()
         self._pending: list[tuple[str, tuple]] = []
         self._lock = asyncio.Lock()
