@@ -99,8 +99,8 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
   const geo = useMemo(() => {
     const mL = narrow ? 34 : 44;
     const mR = showEndLabels ? 62 : 10;
-    const slotW = narrow ? 40 : 58;
-    const gap = narrow ? 12 : 18;
+    const slotW = narrow ? 32 : 44;
+    const gap = narrow ? 14 : 22;
     const top = 14;
     const H = narrow ? 250 : 340;
     const axisBand = 26;
@@ -334,7 +334,7 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
           </defs>
 
           {/* first-game slot */}
-          <rect x={slot.x0} y={top} width={geo.slotW} height={H} rx={6} className="slot-bg" />
+          
           <text x={slot.c} y={top + H + 17} textAnchor="middle" className="tick">
             {narrow ? '1st' : '1st game'}
           </text>
@@ -373,27 +373,33 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
             {/* bands, then lines (global under compares under main) */}
             {paths.map(({ s, band }) => (s.kind === 'main' && band ? <path key={`b${s.id}`} d={band} fill={s.color} opacity={0.1} /> : null))}
 
-            {/* first-game slot: model levels as short bars, band for main */}
-            {series.map((s, idx) => {
+            {/* first game (mastery 0): a point joined to the 1k start of the curve by a dashed bridge.
+                The dash marks the axis break - the segment connects two estimates, it is not modelled in between. */}
+            {series.map((s) => {
               const fg = s.firstGame;
+              const p0 = s.curve[0];
               if (!fg || !isNum(fg.wr)) return null;
-              const w = geo.slotW - 16;
-              const off = s.kind === 'compare' ? (idx % 2 ? 2 : -2) : 0;
+              const isMain = s.kind === 'main';
+              const bw = 10;
               return (
                 <g key={`fg${s.id}`}>
-                  {s.kind === 'main' && isNum(fg.lo95) && isNum(fg.hi95) && (
-                    <rect x={slot.c - w / 2} y={y(fg.hi95)} width={w} height={Math.max(1, y(fg.lo95) - y(fg.hi95))} rx={3} fill={s.color} opacity={0.1} />
+                  {isMain && isNum(fg.lo95) && isNum(fg.hi95) && (
+                    <rect x={slot.c - bw / 2} y={y(fg.hi95)} width={bw} height={Math.max(1, y(fg.lo95) - y(fg.hi95))} rx={bw / 2} fill={s.color} opacity={0.14} />
                   )}
-                  <line
-                    x1={slot.c - w / 2}
-                    x2={slot.c + w / 2}
-                    y1={y(fg.wr) + off}
-                    y2={y(fg.wr) + off}
-                    stroke={s.color}
-                    strokeWidth={s.kind === 'main' ? 2.5 : 2}
-                    strokeDasharray={s.kind === 'global' ? '4 3' : undefined}
-                    strokeLinecap="round"
-                  />
+                  {p0 && isNum(p0.wr) && (
+                    <line
+                      x1={slot.c}
+                      y1={y(fg.wr)}
+                      x2={x(grid[0] ?? g0)}
+                      y2={y(p0.wr)}
+                      stroke={s.color}
+                      strokeWidth={isMain ? 2 : 1.5}
+                      strokeDasharray="2 4"
+                      strokeLinecap="round"
+                      opacity={isMain ? 0.9 : 0.7}
+                    />
+                  )}
+                  <circle cx={slot.c} cy={y(fg.wr)} r={isMain ? 4 : 3} fill={s.kind === 'global' ? 'var(--panel)' : s.color} stroke={s.color} strokeWidth={s.kind === 'global' ? 1.5 : 0} />
                 </g>
               );
             })}
