@@ -25,6 +25,21 @@ export interface ChartSeries {
 }
 
 type Hover = { kind: 'slot' } | { kind: 'grid'; i: number } | null;
+type Details = { avg: boolean; raw: boolean; dist: boolean };
+const DETAILS_KEY = 'mc.chart.details';
+const DETAIL_LABELS: { k: keyof Details; label: string; hint: string }[] = [
+  { k: 'avg', label: 'Average', hint: 'All-champion curve for comparison' },
+  { k: 'raw', label: 'Raw bins', hint: 'Raw win rate per mastery bin (dot size = games)' },
+  { k: 'dist', label: 'Distribution', hint: 'Share of games by mastery' },
+];
+function loadDetails(): Details {
+  try {
+    const v = JSON.parse(localStorage.getItem(DETAILS_KEY) ?? '{}') as Partial<Details>;
+    return { avg: !!v.avg, raw: !!v.raw, dist: !!v.dist };
+  } catch {
+    return { avg: false, raw: false, dist: false };
+  }
+}
 
 function seriesOf(block: CurveBlock, id: string, name: string, color: string, kind: ChartSeries['kind'], gridLen: number): ChartSeries | null {
   if (!block || !Array.isArray(block.curve) || block.curve.length !== gridLen) return null;
@@ -46,11 +61,22 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
   const [histHover, setHistHover] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<TipAnchor | null>(null);
   const [histAnchor, setHistAnchor] = useState<TipAnchor | null>(null);
+  const [show, setShow] = useState<Details>(loadDetails);
+  const toggle = (k: keyof Details) =>
+    setShow((d) => {
+      const n = { ...d, [k]: !d[k] };
+      try {
+        localStorage.setItem(DETAILS_KEY, JSON.stringify(n));
+      } catch {
+        /* private mode */
+      }
+      return n;
+    });
 
   const series = useMemo(() => {
     const out: ChartSeries[] = [];
     const g = seriesOf(data.global, 'global', 'All champions', GLOBAL_INK, 'global', grid.length);
-    if (g) out.push(g);
+    if (g && show.avg) out.push(g);
     compares.forEach((c, i) => {
       const s = seriesOf(c, c.key, c.name, SERIES[(i + 1) % SERIES.length]!, 'compare', grid.length);
       if (s) out.push(s);
@@ -58,9 +84,10 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
     const main = seriesOf(champ, champ.key, champ.name, ACCENT, 'main', grid.length);
     if (main) out.push(main);
     return out;
-  }, [data.global, compares, champ, grid.length]);
+  }, [data.global, compares, champ, grid.length, show.avg]);
 
   const main = series.find((s) => s.kind === 'main') ?? null;
+  const globalS = useMemo(() => seriesOf(data.global, 'global', 'All champions', GLOBAL_INK, 'global', grid.length), [data.global, grid.length]);
   // reading order for legend and tooltip: champion, compared champions (in chip order), all champions
   const ordered = useMemo(() => {
     const rank = (s: ChartSeries) => (s.kind === 'main' ? 0 : s.kind === 'compare' ? 1 : 2);
@@ -79,7 +106,7 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
     const axisBand = 26;
     const histTop = top + H + axisBand + 22;
     const histH = narrow ? 48 : 60;
-    const height = histTop + histH + 4;
+    const height = show.dist ? histTop + histH + 4 : top + H + axisBand + 2;
     const g0 = grid[0] ?? 1000;
     const gN = grid[grid.length - 1] ?? 2_000_000;
     const x = scaleLog().domain([g0, gN]).range([mL + slotW + gap, Math.max(mL + slotW + gap + 60, width - mR)]);
@@ -96,9 +123,10 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
       if (fg && isNum(fg.wr)) vals.push(fg.wr);
       if (s.kind === 'main' && fg && isNum(fg.lo95) && isNum(fg.hi95)) vals.push(fg.lo95, fg.hi95);
     }
-    champ.bins?.forEach((b) => {
-      if (b && b.n >= 100 && isNum(b.wr)) vals.push(b.wr);
-    });
+    if (show.raw)
+      champ.bins?.forEach((b) => {
+        if (b && b.n >= 100 && isNum(b.wr)) vals.push(b.wr);
+      });
     const lo = Math.min(...vals.filter(isNum));
     const hi = Math.max(...vals.filter(isNum));
     const pad = (hi - lo) * 0.05;
@@ -107,7 +135,7 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
       .range([top + H, top])
       .nice();
     return { mL, mR, slotW, gap, top, H, axisBand, histTop, histH, height, x, y, slot, g0, gN };
-  }, [width, narrow, showEndLabels, grid, series, champ.bins]);
+  }, [width, narrow, showEndLabels, grid, series, champ.bins, show.raw, show.dist]);
 
   const { x, y, slot, top, H, mL, histTop, histH, height, g0, gN } = geo;
   const plotX1 = width - geo.mR;
@@ -134,7 +162,7 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
         const b = bs[i];
         if (!b || !(b.n > 0) || !isNum(b.wr)) return null;
         const cx = i === 0 || (bin.lo === 0 && bin.hi === 0) ? slot.c : x(binCentre(bin, gN));
-        const r = 3.5 + 5 * Math.sqrt(b.n / maxN);
+        const r = 2.5 + 4 * Math.sqrt(b.n / maxN);
         return { i, b, bin, cx, cy: y(b.wr), r };
       })
       .filter((v): v is NonNullable<typeof v> => v !== null);
@@ -227,7 +255,7 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
 
   // ---- static decorations -----------------------------------------------------------------------
 
-  const yTicks = y.ticks(narrow ? 5 : 7);
+  const yTicks = y.ticks(narrow ? 4 : 5);
   const xTicks = narrow ? X_TICKS_NARROW : X_TICKS;
   const fiftyY = y(0.5);
 
@@ -254,43 +282,41 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
     ? `Win rate versus mastery for ${champ.name}: ${fmtPct(main.firstGame?.wr)} in a first game, ${fmtPct(main.curve[0]?.wr)} at ${fmtMastery(g0)} mastery, ${fmtPct(main.curve[main.curve.length - 1]?.wr)} at ${fmtMastery(gN)}.`
     : `Not enough games for ${champ.name} yet.`;
 
+  const tipSeries = show.avg || !globalS ? ordered : [...ordered, globalS];
   const hoveredGridM = hover?.kind === 'grid' ? (grid[hover.i] ?? g0) : null;
   const tipBin = activeBin !== null && activeBin !== undefined ? champ.bins?.[activeBin] : undefined;
   const tipBinMeta = activeBin !== null && activeBin !== undefined ? bins[activeBin] : undefined;
 
   return (
     <div className="mchart">
-      <ul className="legend" aria-label="Legend">
-        {ordered.map((s) => (
-          <li key={s.id}>
-            <svg width="22" height="10" aria-hidden="true">
-              {s.kind === 'main' && <rect x="0" y="1" width="22" height="8" rx="2" fill={s.color} opacity="0.16" />}
-              <line
-                x1="1"
-                x2="21"
-                y1="5"
-                y2="5"
-                stroke={s.color}
-                strokeWidth={s.kind === 'main' ? 2.5 : 2}
-                strokeDasharray={s.kind === 'global' ? '4 3' : undefined}
-                strokeLinecap="round"
-              />
-            </svg>
-            <span>{s.kind === 'global' ? 'All champions' : s.name}</span>
-            {s.kind === 'main' && <span className="faint">with 95% band</span>}
-          </li>
-        ))}
-        {raw.length > 0 && (
-          <li>
-            <svg width="14" height="14" aria-hidden="true">
-              <line x1="7" x2="7" y1="1" y2="13" stroke={RAW_INK} strokeWidth="1.25" />
-              <circle cx="7" cy="7" r="4" fill={RAW_INK} stroke="var(--panel)" strokeWidth="1.5" />
-            </svg>
-            <span>Raw win rate per bin</span>
-            <span className="faint">size = games</span>
-          </li>
-        )}
-      </ul>
+      <div className="mchart-top">
+        <ul className="legend" aria-label="Legend">
+          {ordered.map((s) => (
+            <li key={s.id}>
+              <svg width="18" height="10" aria-hidden="true">
+                <line x1="1" x2="17" y1="5" y2="5" stroke={s.color} strokeWidth={s.kind === 'main' ? 2.5 : 2}
+                  strokeDasharray={s.kind === 'global' ? '4 3' : undefined} strokeLinecap="round" />
+              </svg>
+              <span>{s.kind === 'global' ? 'All champions' : s.name}</span>
+            </li>
+          ))}
+          {show.raw && raw.length > 0 && (
+            <li>
+              <svg width="10" height="10" aria-hidden="true">
+                <circle cx="5" cy="5" r="3.5" fill={RAW_INK} />
+              </svg>
+              <span>Raw bins</span>
+            </li>
+          )}
+        </ul>
+        <div className="mchart-toggles" role="group" aria-label="Show details">
+          {DETAIL_LABELS.map(({ k, label, hint }) => (
+            <button key={k} type="button" className="chip chip-sm" aria-pressed={show[k]} title={hint} onClick={() => toggle(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       <div
         className="mchart-plot"
         ref={wrapRef}
@@ -324,8 +350,6 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
           ))}
           {xTicks.map((t) => (
             <g key={`x${t}`}>
-              <line x1={x(t)} x2={x(t)} y1={top} y2={top + H} className="grid" />
-              <line x1={x(t)} x2={x(t)} y1={histTop} y2={histTop + histH - 14} className="grid" />
               <text x={x(t)} y={top + H + 17} textAnchor="middle" className="tick">
                 {fmtMastery(t)}
               </text>
@@ -347,7 +371,7 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
 
           <g clipPath={`url(#clip-${clipId})`}>
             {/* bands, then lines (global under compares under main) */}
-            {paths.map(({ s, band }) => (s.kind === 'main' && band ? <path key={`b${s.id}`} d={band} fill={s.color} opacity={0.14} /> : null))}
+            {paths.map(({ s, band }) => (s.kind === 'main' && band ? <path key={`b${s.id}`} d={band} fill={s.color} opacity={0.1} /> : null))}
 
             {/* first-game slot: model levels as short bars, band for main */}
             {series.map((s, idx) => {
@@ -358,7 +382,7 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
               return (
                 <g key={`fg${s.id}`}>
                   {s.kind === 'main' && isNum(fg.lo95) && isNum(fg.hi95) && (
-                    <rect x={slot.c - w / 2} y={y(fg.hi95)} width={w} height={Math.max(1, y(fg.lo95) - y(fg.hi95))} rx={3} fill={s.color} opacity={0.14} />
+                    <rect x={slot.c - w / 2} y={y(fg.hi95)} width={w} height={Math.max(1, y(fg.lo95) - y(fg.hi95))} rx={3} fill={s.color} opacity={0.1} />
                   )}
                   <line
                     x1={slot.c - w / 2}
@@ -388,16 +412,16 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
             ))}
 
             {/* raw bins: whiskers + dots */}
-            {raw.map((p) => (
+            {show.raw && raw.map((p) => (
               <g key={`r${p.i}`} className={`raw${activeBin === p.i ? ' is-active' : ''}`} opacity={p.b.n < 30 ? 0.45 : 1}>
-                {isNum(p.b.lo95) && isNum(p.b.hi95) && (
+                {activeBin === p.i && isNum(p.b.lo95) && isNum(p.b.hi95) && (
                   <>
                     <line x1={p.cx} x2={p.cx} y1={y(p.b.lo95)} y2={y(p.b.hi95)} stroke={RAW_INK} strokeWidth={1.25} opacity={0.7} />
                     <line x1={p.cx - 3} x2={p.cx + 3} y1={y(p.b.lo95)} y2={y(p.b.lo95)} stroke={RAW_INK} strokeWidth={1.25} opacity={0.7} />
                     <line x1={p.cx - 3} x2={p.cx + 3} y1={y(p.b.hi95)} y2={y(p.b.hi95)} stroke={RAW_INK} strokeWidth={1.25} opacity={0.7} />
                   </>
                 )}
-                <circle cx={p.cx} cy={p.cy} r={p.r} fill={RAW_INK} fillOpacity={0.85} stroke="var(--panel)" strokeWidth={2} />
+                <circle cx={p.cx} cy={p.cy} r={p.r} fill={RAW_INK} fillOpacity={0.7} stroke="var(--panel)" strokeWidth={1.5} />
               </g>
             ))}
           </g>
@@ -405,7 +429,6 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
           {/* breakeven annotation */}
           {beX !== null && hover === null && (
             <g className="breakeven">
-              <line x1={beX} x2={beX} y1={fiftyY} y2={top + H} />
               <circle cx={beX} cy={fiftyY} r={4} fill={ACCENT} stroke="var(--panel)" strokeWidth={2} />
               <text x={beX + 8} y={Math.min(top + H - 8, fiftyY + 18)} className="annot">
                 50% at ~{fmtMastery(be)}
@@ -444,6 +467,8 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
             onPointerLeave={onLeave}
           />
 
+          {show.dist && (
+            <>
           {/* histogram */}
           <text x={slot.x0} y={histTop - 8} className="hist-title">
             Share of games by mastery
@@ -482,6 +507,8 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
               </g>
             );
           })}
+            </>
+          )}
         </svg>
       </div>
 
@@ -491,7 +518,7 @@ export function MasteryChart({ champ, compares }: { champ: Champion; compares: C
             <div className="ctip-head">
               {hover.kind === 'slot' ? 'First game' : <>≈ {fmtMastery(hoveredGridM)} mastery</>}
             </div>
-            {ordered.map((s) => {
+            {tipSeries.map((s) => {
               const isSlot = hover.kind === 'slot';
               const v = isSlot ? s.firstGame?.wr : s.curve[hover.i]?.wr;
               const lo = isSlot ? s.firstGame?.lo95 : s.curve[hover.i]?.lo;
