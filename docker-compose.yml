@@ -1,4 +1,4 @@
-# Mastery Curve on the home server:  cd ~/mastery-curve && docker compose up -d --build
+# Mastery Curve on the home server:  cd /srv/ssd/projects/mastery-curve && docker compose up -d --build
 # Logs: docker compose logs -f crawler   |   progress: tail -f data/crawl.log
 # New key: open http://<server-name>:8765 from any Tailscale device (key panel), or deploy/set-key.sh RGAPI-...
 name: mastery-curve

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Save a new Riot API key for the crawler. The running container notices within ~30 s.
-#   on the server:      ~/mastery-curve/deploy/set-key.sh RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-#   from your Windows PC: ssh homeserver "~/mastery-curve/deploy/set-key.sh RGAPI-..."
+#   on the server:      ~/projects/mastery-curve/deploy/set-key.sh RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+#   from your Windows PC: ssh homeserver "~/projects/mastery-curve/deploy/set-key.sh RGAPI-..."
 set -euo pipefail
 cd "$(dirname "$0")/.."
 key="${1:-}"
